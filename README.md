@@ -23,8 +23,9 @@
 > `clickup-mod.cmd` (or run `sh clickup-mod.sh`). Your token and lists are kept.
 >
 > To have it done for you, run `clickup-mod schedule` once (`.cmd` on Windows, `sh … .sh`
-> elsewhere). It checks every hour and reinstalls while T3 Code is closed. It never closes T3 Code
-> for you.
+> elsewhere). Every hour it runs `git pull` in the mod folder to get the latest version from this
+> repo, then reinstalls if T3 Code is closed. It never closes T3 Code for you. On Linux it only
+> reinstalls and never pulls. Turn it off with `unschedule`.
 
 ### Or let your agent do it
 
@@ -40,7 +41,8 @@ Install the ClickUp issues mod for T3 Code from https://github.com/yoelrosenthal
    outlives it: on Windows `explorer.exe "<folder>\clickup-mod.cmd"`, on macOS
    `nohup sh clickup-mod.sh install --wait --start &`. Then ask me to quit T3 Code; the installer
    finishes and reopens it.
-4. Run the same script with `schedule`, so the mod comes back after T3 Code updates.
+4. Run the same script with `schedule`, so the mod comes back after T3 Code updates. Tell me it
+   also runs `git pull` in the mod folder every hour.
 5. Tell me to paste my ClickUp API token in Settings > Source control & issues > ClickUp.
    Never ask for the token in chat.
 ```
