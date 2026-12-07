@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createTracker } from "./clickup.ts";
 import type { Effect, IssueTrackerErrorFields, StandaloneIssueTracker } from "./contract.ts";
-import { isServerEntry, patchSource } from "./server-hook.ts";
+import { isServerEntry, patchSource, registryDrivers } from "./server-hook.ts";
 
 // A minimal stand-in for the parts of Effect the mod uses.
 class Eff<A> implements Effect<A> {
@@ -112,23 +112,42 @@ async function tracker(routes: Routes, stored: string | null = `pk_test${++token
 const at = { cwd: "/w", host: "app.clickup.com", scope: "900" };
 const listing = { ...at, state: "open", involvement: "all", sort: "updated", limit: 50 } as const;
 
-const BUNDLE = `var IssueTrackerHost = class extends Service()("@t3tools/source-control-core/server/IssueTrackerHost") {};
-const fail = () => new IssueTrackerError({});
-const suspend = (i) => interruptible(callback(() => {}));
-const STANDALONE_TRACKERS = [make$3, make$6];
-const make$1 = gen(function* () {
-	const drivers = yield* SourceControlDrivers;
-	const standalone = yield* all(STANDALONE_TRACKERS);
-});`;
+// Trimmed from the minified server of nightly 2026-12-07: the chunk that defines the registry.
+const REGISTRY = [
+  'import{kc as B,Ps as Ze}from"./Schema-DAVDytEh.mjs";import{n as aa}from"./IssueTrackerHost-BDAGvd2J.mjs";',
+  "const Ls=B(function*(){return aa.of({credentials:{get:t=>x(t).pipe(T(e=>new ia({tracker:t,operation:`readCredential`})))}})});",
+  "var IssueTrackerRegistry=class extends E()(`t3/issue/IssueTrackerRegistry`){};",
+  "const zs=/* @__PURE__ */ new Map([[Ni.make(`linear`),()=>import(`./driver-a.mjs`)],[Ni.make(`jira`),()=>import(`./driver-b.mjs`)]]),",
+  "Bs=B(function*(){let e=yield*ei,t=[...zs.keys()]});",
+].join("");
 
-test("patches only the bundle it expects", () => {
-  assert.match(patchSource(BUNDLE)!, /\[make\$3, make\$6, \.\.\./);
-  assert.equal(patchSource(BUNDLE.replace("[make$3, make$6]", "[make$3, f(x)]")), null);
-  assert.equal(patchSource(`${BUNDLE}\nconst STANDALONE_TRACKERS = [x];`), null);
-  // A name that now means something else is refused, not handed to the tracker.
-  assert.equal(patchSource(BUNDLE.replace("= gen(function* ()", "= gen$2(function* ()")), null);
-  assert.equal(patchSource(BUNDLE.replace("interruptible(callback(", "interruptible(callback$1(")), null);
-  assert.equal(patchSource(BUNDLE.replace("server/IssueTrackerHost", "server/Other")), null);
+test("adds ClickUp to the registry's driver map, or leaves a build it doesn't know alone", () => {
+  const patched = patchSource(REGISTRY)!;
+  assert.ok(
+    patched.includes(
+      "import(`./driver-b.mjs`)],...(globalThis.__t3ClickUpDrivers?.({ gen: B, effect: __t3ClickUpEffect, IssueTrackerHost: aa, IssueTrackerError: ia }) ?? [])])",
+    ),
+  );
+  assert.ok(patched.endsWith('\nimport * as __t3ClickUpEffect from "./Schema-DAVDytEh.mjs";\n'));
+  assert.equal(patchSource(patched), null);
+  assert.equal(patchSource(REGISTRY.replace("operation:`readCredential`", "operation:`read`")), null);
+  assert.equal(patchSource(`${REGISTRY}const y=new Map([[Ni.make(\`x\`),()=>import(\`./x.mjs\`)]]);`), null);
+});
+
+test("registers ClickUp only with the values it expects, and never throws", () => {
+  const gen = function gen() {};
+  const callback = function callback() {};
+  class IssueTrackerError {}
+  const scope = { gen, effect: { gen, callback }, IssueTrackerHost: {}, IssueTrackerError };
+  assert.deepEqual(registryDrivers(scope, () => "make").map(([kind]) => kind), ["clickup"]);
+  const error = console.error;
+  console.error = () => {};
+  try {
+    assert.deepEqual(registryDrivers({ ...scope, effect: { gen } }, () => "make"), []);
+    assert.deepEqual(registryDrivers(scope, () => { throw new Error("boom"); }), []);
+  } finally {
+    console.error = error;
+  }
 });
 
 test("recognises only the packaged server", () => {

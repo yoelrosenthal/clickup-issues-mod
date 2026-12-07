@@ -1,6 +1,7 @@
 // The parts of T3 Code's issue tracker interface this mod implements, declared by hand from
 // packages/source-control-core/src/server/IssueTracker.ts and packages/contracts/src/issue.ts at
-// 0.1.14-nightly.20261201.5550 (commit eca5cb0c0f), unchanged in 5611 (8f6990c03d). Types only:
+// 0.1.14-nightly.20261201.5550 (commit eca5cb0c0f), unchanged in 5611 (8f6990c03d) and in
+// 0.1.15-nightly.20261207.5864 (886f8e20d2). Types only:
 // nothing here runs.
 
 /**
@@ -34,7 +35,7 @@ export interface IssueTrackerHostService {
   };
 }
 
-/** The bundle's own values, which the patched line hands to `createTracker`. */
+/** T3 Code's own values, which the patched registry hands to `createTracker` (see server-hook.ts). */
 export interface Internals {
   readonly gen: <A>(body: () => Generator<unknown, A, unknown>) => Effect<A>;
   readonly callback: <A>(

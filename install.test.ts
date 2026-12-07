@@ -170,10 +170,10 @@ test("refuses a build it does not know", (t) => {
     assert.equal(unchecked.on("install").code, 0);
   }
   const server = setup(t);
-  fs.writeFileSync(path.join(path.dirname(server.asar), "server.asar"), pack({ "apps/server/dist/a.mjs": "const STANDALONE_TRACKERS = [f()];" }));
+  fs.writeFileSync(path.join(path.dirname(server.asar), "server.asar"), pack({ "apps/server/dist/a.mjs": "var IssueTrackerRegistry=class extends E()(`t3/issue/IssueTrackerRegistry`){};" }));
   assert.match(server.on("install").out, /does not fit/);
   // On macOS and Linux the server is inside app.asar itself.
-  const inside = setup(t, { files: { ...STOCK, "apps/server/dist/a.mjs": "const STANDALONE_TRACKERS = [f()];" } });
+  const inside = setup(t, { files: { ...STOCK, "apps/server/dist/a.mjs": "var IssueTrackerRegistry=class extends E()(`t3/issue/IssueTrackerRegistry`){};" } });
   assert.match(inside.on("install").out, /does not fit/);
   assert.equal(hasBlock(inside.asar), false);
 });

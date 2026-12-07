@@ -159,16 +159,20 @@ It runs only in T3 Code's server, not in the window or in agents. On macOS and L
 runs only for the account that owns the mod folder. The markers keep a note of what was there,
 so `uninstall` puts the file back as it was.
 
-**② ClickUp added, in memory.** `server-hook.ts` changes one line of T3 Code's server as it
-loads. Nothing is saved to disk:
+**② ClickUp added, in memory.** T3 Code's server is split into minified files. One of them
+defines the issue tracker registry, which lists each tracker's driver. As that file loads,
+`server-hook.ts` adds ClickUp to the list. Nothing is saved to disk:
 
 ```js
-const STANDALONE_TRACKERS = [Linear, Jira];          // as shipped (simplified)
-const STANDALONE_TRACKERS = [Linear, Jira, ClickUp]; // as the mod loads it
+const drivers = new Map([[linear, …], [jira, …]]);              // as shipped (simplified)
+const drivers = new Map([[linear, …], [jira, …], [clickup, …]]); // as the mod loads it
 ```
 
-If that line or the code around it doesn't look as expected, it changes nothing: T3 Code starts
-as usual without ClickUp and logs `[clickup-issues]`.
+Minified names change with every T3 Code build, so the hook finds what ClickUp needs by what the
+registry's own code does with it: Effect's `gen` and `callback`, the issue tracker host, and its
+error type. If anything doesn't match exactly once, it changes nothing: T3 Code starts as usual
+without ClickUp and logs `[clickup-issues]`. `status` runs the same check, so it tells you
+whether a build fits before you install.
 
 **③ Straight to ClickUp.** `clickup.ts` calls ClickUp's API from your computer with your token.
 Nothing goes through any other server.

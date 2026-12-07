@@ -949,7 +949,7 @@ const operations: Implementations = {
 
 // ---- T3 Code's tracker interface ----------------------------------------------------------
 
-/** Called from inside T3 Code's bundle with its own internals; returns the tracker's Effect. */
+/** Called from inside T3 Code's server with its own internals; returns the driver's `make` Effect. */
 export function createTracker({ gen, callback, IssueTrackerHost, IssueTrackerError }: Internals) {
   const toError = (operation: string, error: unknown) =>
     new IssueTrackerError({

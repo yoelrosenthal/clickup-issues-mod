@@ -29,7 +29,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { defaultAsar, layoutOf, processes } from "./platform.ts";
 import { isScheduled, schedule, unschedule } from "./schedule.ts";
-import { patchSource } from "./server-hook.ts";
+import { isTrackerSource, patchSource } from "./server-hook.ts";
 
 const HERE = import.meta.dirname;
 /** The folder T3 Code loads the mod from: this one, unless --mod names another (a Linux schedule). */
@@ -172,7 +172,7 @@ const hookLine = () =>
   `try { require(${JSON.stringify(path.join(MOD, "server-hook.ts"))}); } ` +
   `catch (error) { console.error("[clickup-issues] not loaded:", error && error.message); }`;
 
-/** Whether a server bundle is one the mod can patch; null if this archive holds none. */
+/** Whether the server file that defines the tracker registry can be patched; null if this archive has no server. */
 function fitsBundle(file: string) {
   const fd = fs.openSync(file, "r");
   try {
@@ -188,7 +188,7 @@ function fitsBundle(file: string) {
     for (const [name, entry] of Object.entries(files)) {
       if (!name.endsWith(".mjs") || entry.offset === undefined) continue;
       const source = read(entry.size, 8 + sizes.readUInt32LE(4) + Number(entry.offset)).toString("utf8");
-      if (source.includes("const STANDALONE_TRACKERS = [")) return patchSource(source) !== null;
+      if (isTrackerSource(source)) return patchSource(source) !== null;
     }
     return false;
   } finally {
