@@ -254,7 +254,7 @@ const REFUSED = {
   updating: "T3 Code is updating, so nothing was changed. Run this again when it has finished.",
 };
 const WAITING = {
-  open: "T3 Code is open. Quit it, including the tray icon, and this will carry on.",
+  open: "T3 Code is open. Quit it and this will carry on.",
   updating: "T3 Code is updating. This will carry on when it has finished.",
 };
 
@@ -590,7 +590,7 @@ try {
         run();
       } else {
         if (values.notify && command === "install" && blocker(asar) === "open") {
-          notify("ClickUp for T3 Code", "A T3 Code update took the ClickUp mod out. Quit T3 Code, including the tray icon, and it goes back in; then open T3 Code again.");
+          notify("ClickUp for T3 Code", "A T3 Code update took the ClickUp mod out. Quit T3 Code and it goes back in; then open T3 Code again.");
         }
         // Wait, then try; if T3 Code started or updated meanwhile, nothing changed, so wait again.
         for (;;) {
