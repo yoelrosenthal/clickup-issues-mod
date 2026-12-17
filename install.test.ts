@@ -209,8 +209,14 @@ test("asks for sudo when T3 Code's folder isn't writable", { skip: process.platf
   assert.deepEqual(bytes(), before);
 });
 
-test("waits for T3 Code to be quit, then installs and starts it", { skip: process.platform === "darwin" }, async (t) => {
+test("waits for T3 Code to be quit and its update to finish, then installs and starts it", { skip: process.platform === "darwin" }, async (t) => {
   const { root, asar, on, run } = setup(t);
+  // T3 Code's updater runs its installer from the folder app-update.yml names, after the app quits.
+  fs.writeFileSync(path.join(path.dirname(asar), "app-update.yml"), "provider: github\nupdaterCacheDirName: t3code-updater\n");
+  const cache = path.join(root, "cache");
+  const updaterDir = path.join(cache, "t3code-updater");
+  fs.mkdirSync(updaterDir, { recursive: true });
+  const local = { LOCALAPPDATA: cache, XDG_CACHE_HOME: cache };
   // A copy of Node stands in for T3 Code's exe: as the open app, as the runtime clickup-mod.cmd uses,
   // and as the app started at the end.
   const exe = path.join(root, process.platform === "win32" ? "T3 Code (Nightly).exe" : "t3code");
@@ -237,19 +243,34 @@ test("waits for T3 Code to be quit, then installs and starts it", { skip: proces
   assert.match(busy.out, /T3 Code is open/);
   assert.equal(hasBlock(asar), false);
 
+  const updaterExe = path.join(updaterDir, path.basename(exe));
+  fs.copyFileSync(exe, updaterExe);
+  fs.writeFileSync(path.join(root, "update.js"), "setTimeout(() => {}, 4000);");
+  let updater: ReturnType<typeof spawn> | undefined;
   const installer = spawn(exe, [path.join(HERE, "install.ts"), "install", "--wait", "--start", "--asar", asar], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: `--require ${JSON.stringify(path.join(root, "mark.cjs"))}` },
+    env: { ...process.env, ...local, ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: `--require ${JSON.stringify(path.join(root, "mark.cjs"))}` },
   });
   let out = "";
+  let updated = false;
   installer.stdout.on("data", (chunk) => {
     out += chunk;
-    // Quit the app only once the installer says it is waiting for that.
-    if (/Quit it/.test(out)) app.kill();
+    // Once the installer waits: a second run leaves it to this one; then the app quits for an update.
+    if (/Quit it/.test(out) && updater === undefined) {
+      const second = run(["install", "--wait", "--asar", asar], HERE, local);
+      assert.equal(second.code, 0, second.out);
+      assert.match(second.out, /already waiting/);
+      updater = spawn(updaterExe, [path.join(root, "update.js")], { stdio: "ignore" });
+      t.after(() => updater!.kill());
+      updater.once("spawn", () => app.kill());
+    }
+    // Nothing is changed while the update runs.
+    if (/Installed/.test(out)) updated = updater?.exitCode !== null;
   });
   installer.stderr.on("data", (chunk) => (out += chunk));
   const code = await new Promise((resolve) => installer.once("exit", resolve));
   assert.equal(code, 0, out);
-  assert.match(out, /Quit it[^]*Installed[^]*Starting T3 Code/);
+  assert.match(out, /Quit it[^]*is updating[^]*Installed[^]*Starting T3 Code/);
+  assert.ok(updated, "installed only after the update finished");
   assert.equal(hasBlock(asar), true);
   for (let i = 0; i < 50 && !fs.existsSync(started); i++) await new Promise((resolve) => setTimeout(resolve, 100));
   assert.deepEqual(JSON.parse(fs.readFileSync(started, "utf8")), { runAsNode: null });
@@ -263,6 +284,10 @@ test("waits for T3 Code to be quit, then installs and starts it", { skip: proces
   assert.equal(nothing.code, 0, nothing.out);
   assert.match(nothing.out, /already installed/);
   assert.doesNotMatch(nothing.out, /Quit it|Starting/);
+  // "update" runs the installer from a process on T3 Code's executable, which is not T3 Code.
+  assert.equal(run(["uninstall", "--asar", asar]).code, 4);
+  const asParent = run(["uninstall", "--asar", asar], HERE, { CLICKUP_MOD_PARENT: String(again.pid) });
+  assert.equal(asParent.code, 0, asParent.out);
   again.kill();
   await new Promise((resolve) => again.once("exit", resolve));
 });

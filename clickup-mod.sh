@@ -3,8 +3,8 @@
 #   sh clickup-mod.sh [install | update | status | uninstall | schedule [--every <minutes>] | unschedule]
 #   options: --wait --start --log <file.log> --asar <path>
 # With no command it installs, waiting for T3 Code to be quit if it must change, and starts it after.
-# Exit codes: 0 done, 1 not installed (status), 2 error, 3 needs sudo, 4 T3 Code is open (nothing
-# changed). In a terminal it asks for sudo when T3 Code's files in /opt need it.
+# Exit codes: 0 done, 1 not installed (status), 2 error, 3 needs sudo, 4 T3 Code is open or
+# updating (nothing changed). In a terminal it asks for sudo when T3 Code's files in /opt need it.
 # It runs install.ts with T3 Code's own runtime, so Node need not be installed.
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 [ $# -eq 0 ] && set -- install --wait --start

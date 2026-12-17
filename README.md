@@ -24,8 +24,10 @@
 >
 > To have it done for you, run `clickup-mod schedule` once (`.cmd` on Windows, `sh … .sh`
 > elsewhere). Every hour it runs `git pull` in the mod folder to get the latest version from this
-> repo, then reinstalls if T3 Code is closed. It never closes T3 Code for you. On Linux it only
-> reinstalls and never pulls. Turn it off with `unschedule`.
+> repo, then reinstalls if T3 Code is closed. On Windows, if an update took it out while T3 Code
+> is open, you get a notification, and the mod goes back in the next time you quit T3 Code. It
+> never closes T3 Code for you. On Linux it only reinstalls and never pulls. Turn it off with
+> `unschedule`.
 
 ### Or let your agent do it
 
@@ -90,12 +92,13 @@ repeat, never asks questions.
 | Command | |
 |---|---|
 | `install` / `uninstall` | Add or remove the mod. Disconnect ClickUp in Settings first if it's for good. |
-| `update` | `git pull`, then install. |
+| `update` | `git pull`, then install (on Windows with `--wait --notify`). |
 | `status` | Is it installed, and does it fit this T3 Code? |
 | `schedule` / `unschedule` | Run `update` on a timer (`--every <minutes>`, 5–1440, default 60). Logs to `clickup-mod.log`. |
 
-Options: `--wait` (wait for T3 Code to quit), `--start` (start it after), `--log <file>`,
-`--asar <path>`. Exit codes: 0 done, 1 not installed, 2 error, 3 needs sudo, 4 T3 Code is open.
+Options: `--wait` (wait for T3 Code to quit and any update to finish), `--notify` (say so in a
+system notification while waiting), `--start` (start it after), `--log <file>`, `--asar <path>`.
+Exit codes: 0 done, 1 not installed, 2 error, 3 needs sudo, 4 T3 Code is open or updating.
 
 On Linux the schedule runs as root from `/usr/local/lib/t3-clickup-mod`, only reinstalls (never
 pulls), and logs to `/var/log/t3-clickup-mod.log`.
@@ -183,6 +186,11 @@ only that one image.
 
 **Why updates remove it.** An update replaces `app.asar`, `compileCache.cjs` included, so the line
 is gone until you install again. Your mod folder and settings stay.
+
+**Why installing is safe during updates.** T3 Code's updater rewrites its files after T3 Code
+quits, so the installer changes nothing while T3 Code or its updater is running. Only one install
+runs at a time. The changed `app.asar` replaces the old one in a single rename, checked again just
+before, so it is always wholly old or wholly new.
 
 </details>
 

@@ -10,7 +10,8 @@ This folder is **live**:
   (Windows: `explorer.exe "<folder>\clickup-mod.cmd"`; macOS and Linux:
   `nohup sh clickup-mod.sh install --wait --start &`), then ask the user to quit T3 Code. It
   installs and reopens T3 Code. On Linux it needs sudo, and exits 3 when it lacks it.
-  `uninstall` reverts.
+  `uninstall` reverts. Don't run `update` from inside T3 Code: on Windows it waits for T3 Code to
+  be quit.
 
 **Porting:** when `status` says "does not fit", or before you change `server-hook.ts` or
 `install.ts`, follow [docs/porting.md](docs/porting.md).

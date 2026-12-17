@@ -2,21 +2,27 @@
 // T3 Code's own runtime, so Node need not be installed. Every command can be repeated safely.
 //
 //   install      add the mod to T3 Code; nothing to do if it is there (again after T3 Code updates)
-//   update       get the latest mod with git, then install
+//   update       get the latest mod with git, then install (on Windows with --wait --notify)
 //   status       say whether it is installed and fits this build; exit 1 if not
 //   uninstall    take it out again
 //   schedule     run "update" every --every <minutes> (default 60); also at login on macOS and at
 //                start-up on Linux, where it runs "install" only (see schedule.ts)
 //   unschedule   stop that
 //
-//   --wait       if T3 Code is open and must change, wait for it to be quit (otherwise exit 4)
+//   --wait       if T3 Code must change but is open or updating, wait until it is quit and any
+//                update has finished (otherwise exit 4)
+//   --notify     if it must wait for T3 Code to be quit, say so in a system notification
 //   --start      start T3 Code afterwards, unless it is open
 //   --log <file> append what happened to a .log file, with times
 //   --asar <p>   another app.asar (default: the installed app)
 //   --mod <dir>  the mod folder T3 Code should load (default: this one)
 //
 // Exit codes: 0 done or nothing to do, 1 not installed (status), 2 error, 3 needs sudo,
-// 4 T3 Code is open and nothing was changed (try again later).
+// 4 T3 Code is open or updating and nothing was changed (try again later).
+//
+// T3 Code's updater replaces the app's files after the app quits, so "quit" alone is not safe:
+// nothing is changed while the updater runs, only one run of this installer changes T3 Code at a
+// time, and the new archive replaces the old in one rename, re-checked just before it.
 //
 // T3 Code already loads compileCache.cjs into its server first. A copy of that file with one guarded
 // line at the end is added to app.asar and the header points at it, so the desktop process, agents
@@ -25,9 +31,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { defaultAsar, layoutOf, processes } from "./platform.ts";
+import { defaultAsar, layoutOf, notify, processes } from "./platform.ts";
 import { isScheduled, schedule, unschedule } from "./schedule.ts";
 import { isTrackerSource, patchSource } from "./server-hook.ts";
 
@@ -220,39 +227,106 @@ function checksArchive(asar: string) {
     });
 }
 
-/** Whether this copy of T3 Code is running, not counting this installer itself. */
-function isOpen(asar: string) {
+/**
+ * This installer's own processes, which run on T3 Code's executable (clickup-mod.cmd and
+ * clickup-mod.sh use it as Node) and must not count as T3 Code: itself, and the "update" run
+ * that started it.
+ */
+const SELF = [process.pid, Number(process.env.CLICKUP_MOD_PARENT) || process.pid];
+
+/**
+ * What stops the installer changing T3 Code now: its updater rewriting the app's files, the app
+ * running, or nothing (null). The updater runs after the app quits, so a closed app is not enough.
+ */
+function blocker(asar: string): "updating" | "open" | null {
   const layout = layoutOf(asar);
-  // clickup-mod.cmd and clickup-mod.sh run this with T3 Code's own executable, which must not count.
-  return processes().some(({ pid, executable }) => pid !== process.pid && layout.owns(executable));
+  const others = processes().filter(({ pid }) => !SELF.includes(pid));
+  if (others.some(({ executable }) => layout.updates(executable))) return "updating";
+  if (others.some(({ executable }) => layout.owns(executable))) return "open";
+  return null;
 }
 
-/** Exit code for "T3 Code is open, nothing was changed": a scheduled run tries again later. */
+/** Exit code for "T3 Code is open or updating, nothing was changed": a scheduled run tries again later. */
 const BUSY = 4;
 
-function requireClosed(asar: string) {
-  if (isOpen(asar)) {
-    throw Object.assign(new Error("T3 Code is open, so nothing was changed. Quit it and run this again."), { exitCode: BUSY });
+const REFUSED = {
+  open: "T3 Code is open, so nothing was changed. Quit it and run this again.",
+  updating: "T3 Code is updating, so nothing was changed. Run this again when it has finished.",
+};
+const WAITING = {
+  open: "T3 Code is open. Quit it, including the tray icon, and this will carry on.",
+  updating: "T3 Code is updating. This will carry on when it has finished.",
+};
+
+function requireReady(asar: string) {
+  const why = blocker(asar);
+  if (why !== null) throw Object.assign(new Error(REFUSED[why]), { exitCode: BUSY });
+}
+
+/** Checks in a row with nothing in the way, a second apart, before the installer goes on. */
+const SETTLE = 3;
+
+/** Waits, without closing anything, until T3 Code is quit and any update of it has finished. */
+function waitReady(asar: string) {
+  if (blocker(asar) === null) return;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  let said: string | null = null;
+  // Several clear checks, so an updater that starts as T3 Code quits is seen before any change.
+  for (let clear = 0; clear < SETTLE; ) {
+    Atomics.wait(pause, 0, 0, 1000);
+    const why = blocker(asar);
+    clear = why === null ? clear + 1 : 0;
+    if (why !== null && why !== said) console.log(WAITING[(said = why)]);
   }
 }
 
-/** Waits, without closing anything, until T3 Code has been quit. */
-function waitClosed(asar: string) {
-  if (!isOpen(asar)) return;
-  console.log("T3 Code is open. Quit it, including the tray icon, and this will carry on.");
-  const pause = new Int32Array(new SharedArrayBuffer(4));
-  while (isOpen(asar)) Atomics.wait(pause, 0, 0, 1000);
+/**
+ * Lets one run change T3 Code at a time, so a scheduled run, a waiting one and one you start
+ * never overlap. False when another live run holds it; a stopped run's file is taken over.
+ */
+function lock(asar: string): boolean {
+  const dir = process.platform === "linux" && process.getuid?.() === 0 ? "/run" : os.tmpdir();
+  const file = path.join(dir, `t3-clickup-mod-${sha256(Buffer.from(asar)).slice(0, 12)}.lock`);
+  const runtime = path.basename(process.execPath).toLowerCase();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.writeFileSync(file, String(process.pid), { flag: "wx" });
+      process.on("exit", () => {
+        try {
+          if (fs.readFileSync(file, "utf8") === String(process.pid)) fs.rmSync(file);
+        } catch {}
+      });
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    let holder = NaN;
+    try {
+      holder = Number(fs.readFileSync(file, "utf8"));
+    } catch {}
+    // Process ids are reused, so the holder must also be running a runtime this installer runs on.
+    // An id reused by T3 Code itself only holds things up until that process ends.
+    const layout = layoutOf(asar);
+    const live = processes().some(
+      ({ pid, executable }) =>
+        pid === holder && (layout.owns(executable) || [runtime, "node", "node.exe"].includes(path.basename(executable).toLowerCase())),
+    );
+    if (live) return false;
+    fs.rmSync(file, { force: true });
+  }
+  return false;
 }
 
 /** Starts T3 Code as a normal app, not as the runtime this installer may be running in. */
 function start(asar: string) {
-  if (isOpen(asar)) return;
+  if (blocker(asar) !== null) return;
   const { launch } = layoutOf(asar);
   // Under sudo, the app would start as root and without your desktop session.
   if (launch === null || process.getuid?.() === 0) return console.log("Start T3 Code as usual.");
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.ELECTRON_NO_ASAR;
+  delete env.CLICKUP_MOD_PARENT;
   spawn(launch.command, launch.args, { env, detached: true, stdio: "ignore" }).unref();
   console.log("Starting T3 Code.");
 }
@@ -290,6 +364,11 @@ function replace(state: State, header: Header, parts: ReadonlyArray<Uint8Array>,
     throw new Error("The new archive did not read back correctly; nothing was changed.");
   }
   const temporary = `${state.asar}.${process.pid}.clickup-tmp`;
+  // A run stopped while writing leaves its copy behind; only one run holds the lock, so none is in use.
+  const dir = path.dirname(state.asar);
+  for (const name of fs.readdirSync(dir)) {
+    if (name.startsWith(`${path.basename(state.asar)}.`) && name.endsWith(".clickup-tmp")) fs.rmSync(path.join(dir, name), { force: true });
+  }
   let fd: number;
   try {
     fd = fs.openSync(temporary, "wx", state.stat.mode & 0o777);
@@ -304,7 +383,7 @@ function replace(state: State, header: Header, parts: ReadonlyArray<Uint8Array>,
       fs.closeSync(fd);
     }
     // Checked last, just before the swap: T3 Code may have started, or been updated, meanwhile.
-    requireClosed(state.asar);
+    requireReady(state.asar);
     const now = fs.statSync(state.asar);
     if (now.size !== state.stat.size || now.mtimeMs !== state.stat.mtimeMs || now.ino !== state.stat.ino) {
       throw Object.assign(new Error("T3 Code changed while this ran, so nothing was changed. Run it again."), { exitCode: BUSY });
@@ -457,6 +536,7 @@ try {
     options: {
       asar: { type: "string" },
       wait: { type: "boolean" },
+      notify: { type: "boolean" },
       start: { type: "boolean" },
       log: { type: "string" },
       every: { type: "string" },
@@ -468,7 +548,7 @@ try {
   if (!known.includes(command) || rest.length > 0 || (values.every !== undefined && command !== "schedule")) {
     throw new Error(
       "Usage: clickup-mod [install | update | status | uninstall | schedule [--every <minutes>] | unschedule]\n" +
-        "                   [--wait] [--start] [--log <file>] [--asar <path>] [--mod <dir>]",
+        "                   [--wait] [--notify] [--start] [--log <file>] [--asar <path>] [--mod <dir>]",
     );
   }
   if (values.log !== undefined) logTo(path.resolve(values.log));
@@ -488,8 +568,12 @@ try {
     const forward = Object.entries(values).flatMap(([name, value]) =>
       value === true ? [`--${name}`] : typeof value === "string" ? [`--${name}`, value] : [],
     );
+    // On Windows, as a scheduled job, it waits for T3 Code to be quit and tells you so, rather than
+    // retrying hourly. If an update comes first, the updater stops it, and the next run starts over.
+    if (process.platform === "win32") for (const flag of ["--wait", "--notify"]) if (!forward.includes(flag)) forward.push(flag);
     const result = spawnSync(process.execPath, [...process.execArgv, path.join(HERE, "install.ts"), "install", ...forward], {
       stdio: "inherit",
+      env: { ...process.env, CLICKUP_MOD_PARENT: String(process.pid) },
     });
     process.exitCode = result.status === 0 && !pulled ? 2 : (result.status ?? 2);
   } else {
@@ -498,12 +582,31 @@ try {
     else {
       const state = inspect(asar);
       const change = command === "uninstall" ? state.installed : !state.current;
-      if (change && values.wait) waitClosed(asar);
-      if (command === "uninstall") uninstall(asar);
-      else install(asar);
+      const run = () => (command === "uninstall" ? uninstall(asar) : install(asar));
+      if (!change) run();
+      else if (!lock(asar)) console.log("Another run of this installer is already waiting for T3 Code; it will do this.");
+      else if (!values.wait) {
+        requireReady(asar);
+        run();
+      } else {
+        if (values.notify && command === "install" && blocker(asar) === "open") {
+          notify("ClickUp for T3 Code", "A T3 Code update took the ClickUp mod out. Quit T3 Code, including the tray icon, and it goes back in; then open T3 Code again.");
+        }
+        // Wait, then try; if T3 Code started or updated meanwhile, nothing changed, so wait again.
+        for (;;) {
+          waitReady(asar);
+          try {
+            run();
+            break;
+          } catch (error) {
+            if ((error as { exitCode?: number }).exitCode !== BUSY) throw error;
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+          }
+        }
+      }
       if (values.start) start(asar);
       // Only someone watching needs telling; a scheduled run's log stays to what happened.
-      else if (change && command !== "uninstall" && process.stdout.isTTY && !isOpen(asar)) console.log("Start T3 Code as usual.");
+      else if (change && command !== "uninstall" && process.stdout.isTTY && blocker(asar) === null) console.log("Start T3 Code as usual.");
     }
   }
 } catch (error) {

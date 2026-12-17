@@ -2,7 +2,7 @@
 rem ClickUp mod for T3 Code. Double-click to install. From a terminal or a scheduler:
 rem   clickup-mod.cmd install | update | status | uninstall | schedule [--every <minutes>] | unschedule
 rem   options: --wait --start --log <file.log> --asar <path>
-rem Exit codes: 0 done, 1 not installed (status), 2 error, 4 T3 Code is open (nothing changed).
+rem Exit codes: 0 done, 1 not installed (status), 2 error, 4 T3 Code is open or updating (nothing changed).
 rem It runs install.ts with T3 Code's own runtime, so Node need not be installed.
 setlocal
 set "EXE="

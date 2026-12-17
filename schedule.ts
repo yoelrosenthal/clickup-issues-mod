@@ -1,5 +1,7 @@
 // Puts the mod back by itself after T3 Code updates, on a timer.
-// Windows: a Task Scheduler task, and macOS: a launchd agent, run "update" as you.
+// Windows: a Task Scheduler task, and macOS: a launchd agent, run "update" as you. On Windows a
+// run that finds the mod gone and T3 Code open waits for it to be quit; the task starts no other
+// run meanwhile.
 // Linux: T3 Code's files in /opt need root, so a root systemd timer (or cron entry) runs "install"
 // from a root-owned copy of the installer. Nothing in your folder, which you can change, ever runs
 // as root, and the root job doesn't git pull. T3 Code itself, running as you, still loads the mod
